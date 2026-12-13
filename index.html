@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Gyro Control</title>
+<style>
+  :root { --bg:#f2f2f7; --card:#fff; --text:#1c1c1e; --sub:#8e8e93; --blue:#007aff; --green:#34c759; --red:#ff3b30; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif; background:var(--bg); color:var(--text); padding:16px; }
+  h1 { font-size:28px; margin:8px 4px 16px; }
+  .card { background:var(--card); border-radius:14px; padding:16px; margin-bottom:14px; }
+  .row { display:flex; justify-content:space-between; align-items:center; }
+  .label { color:var(--sub); font-size:13px; }
+  .big { font-size:44px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .mid { font-size:22px; font-weight:600; font-variant-numeric:tabular-nums; }
+  button { border:none; border-radius:12px; font-size:17px; font-weight:600; padding:14px; width:100%; color:#fff; background:var(--blue); }
+  button:disabled { opacity:.4; }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  #start { background:var(--green); } #stop { background:var(--red); }
+  input[type=range] { width:100%; margin:14px 0 6px; }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--sub); display:inline-block; margin-right:6px; }
+  .dot.on { background:var(--green); }
+  .step { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+  .step button { background:#e5e5ea; color:var(--text); padding:10px; font-size:15px; }
+  .toggle { width:51px; height:31px; border-radius:16px; background:#e5e5ea; position:relative; border:none; padding:0; }
+  .toggle::after { content:""; position:absolute; top:2px; left:2px; width:27px; height:27px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.3); transition:left .2s; }
+  .toggle.on { background:var(--green); } .toggle.on::after { left:22px; }
+  #msg { color:var(--sub); font-size:13px; margin-top:8px; min-height:18px; }
+</style>
+</head>
+<body>
+<h1>Gyro Control</h1>
+
+<div class="card">
+  <div class="row">
+    <div><span class="dot" id="dot"></span><span id="connText">未接続</span></div>
+    <div style="width:120px"><button id="connect">接続</button></div>
+  </div>
+  <div id="msg"></div>
+</div>
+
+<div class="card">
+  <div class="label">実測回転数</div>
+  <div class="big"><span id="meas">—</span> <span style="font-size:20px">rpm</span></div>
+  <div class="row" style="margin-top:8px">
+    <div><div class="label">状態</div><div class="mid" id="state">—</div></div>
+    <div style="text-align:right"><div class="label">出力パルス</div><div class="mid"><span id="pulse">—</span> µs</div></div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="row"><div class="label">目標回転数</div><div class="mid"><span id="tgtView">2000</span> rpm</div></div>
+  <input type="range" id="tgt" min="1000" max="3000" step="50" value="2000">
+  <div class="step">
+    <button data-d="-100">−100</button><button data-d="-50">−50</button>
+    <button data-d="50">+50</button><button data-d="100">+100</button>
+  </div>
+</div>
+
+<div class="card btns">
+  <button id="start" disabled>開始</button>
+  <button id="stop" disabled>停止</button>
+</div>
+
+<div class="card row">
+  <div><div>回転数フィードバック</div><div class="label">センサー取付後にON</div></div>
+  <button class="toggle" id="fb" disabled aria-label="フィードバック"></button>
+</div>
+
+<script>
+const SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+const CMD     = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+const STATUS  = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+
+let device = null, cmdChar = null, fbOn = false, sendTimer = null;
+const $ = id => document.getElementById(id);
+const msg = t => { $("msg").textContent = t; };
+
+async function send(text) {
+  if (!cmdChar) return;
+  try { await cmdChar.writeValue(new TextEncoder().encode(text)); }
+  catch (e) { msg("送信失敗: " + e.message); }
+}
+
+function setConnected(on) {
+  $("dot").classList.toggle("on", on);
+  $("connText").textContent = on ? "接続中" : "未接続";
+  $("connect").textContent = on ? "切断" : "接続";
+  ["start","stop","fb"].forEach(id => $(id).disabled = !on);
+  if (!on) { cmdChar = null; $("meas").textContent = "—"; $("state").textContent = "—"; $("pulse").textContent = "—"; }
+}
+
+function onStatus(ev) {
+  const s = new TextDecoder().decode(ev.target.value).split(",").map(Number);
+  if (s.length < 5 || s.some(isNaN)) return;
+  const [run, target, meas, pulse, fb] = s;
+  $("meas").textContent = meas;
+  $("pulse").textContent = pulse;
+  $("state").textContent = run ? "回転中" : (pulse > 1500 ? "減速中" : "停止");
+  fbOn = !!fb; $("fb").classList.toggle("on", fbOn);
+}
+
+$("connect").onclick = async () => {
+  if (device && device.gatt.connected) { send("STOP"); device.gatt.disconnect(); return; }
+  if (!navigator.bluetooth) { msg("このブラウザはBluetooth非対応です。Bluefyで開いてください。"); return; }
+  try {
+    msg("デバイスを選択してください");
+    device = await navigator.bluetooth.requestDevice({ filters: [{ name: "GyroESC" }], optionalServices: [SERVICE] });
+    device.addEventListener("gattserverdisconnected", () => { setConnected(false); msg("切断されました（マイコン側は自動停止）"); });
+    const server = await device.gatt.connect();
+    const svc = await server.getPrimaryService(SERVICE);
+    cmdChar = await svc.getCharacteristic(CMD);
+    const st = await svc.getCharacteristic(STATUS);
+    st.addEventListener("characteristicvaluechanged", onStatus);
+    await st.startNotifications();
+    setConnected(true); msg("");
+    send("RPM:" + $("tgt").value);
+  } catch (e) { msg("接続失敗: " + e.message); }
+};
+
+function setTarget(v) {
+  v = Math.min(3000, Math.max(1000, Math.round(v / 50) * 50));
+  $("tgt").value = v; $("tgtView").textContent = v;
+  clearTimeout(sendTimer);
+  sendTimer = setTimeout(() => send("RPM:" + v), 150);  // 連続送信を間引く
+}
+$("tgt").oninput = e => setTarget(+e.target.value);
+document.querySelectorAll(".step button").forEach(b => b.onclick = () => setTarget(+$("tgt").value + +b.dataset.d));
+
+$("start").onclick = () => { send("RPM:" + $("tgt").value).then(() => send("START")); };
+$("stop").onclick  = () => send("STOP");
+$("fb").onclick    = () => send(fbOn ? "FB:0" : "FB:1");
+</script>
+</body>
+</html>
