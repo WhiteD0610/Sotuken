@@ -106,7 +106,7 @@ $("connect").onclick = async () => {
   if (!navigator.bluetooth) { msg("このブラウザはBluetooth非対応です。Bluefyで開いてください。"); return; }
   try {
     msg("デバイスを選択してください");
-    device = await navigator.bluetooth.requestDevice({ filters: [{ name: "GyroESC" }], optionalServices: [SERVICE] });
+    device = await navigator.bluetooth.requestDevice({ filters: [{ name: "GyroESC" }, { services: [SERVICE] }], optionalServices: [SERVICE] });
     device.addEventListener("gattserverdisconnected", () => { setConnected(false); msg("切断されました（マイコン側は自動停止）"); });
     const server = await device.gatt.connect();
     const svc = await server.getPrimaryService(SERVICE);
