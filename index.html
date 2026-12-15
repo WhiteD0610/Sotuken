@@ -66,6 +66,15 @@
   <button id="stop" disabled>停止</button>
 </div>
 
+<div class="card">
+  <div class="row"><div><div>データ記録（自動）</div><div class="label" id="logCount">0行</div></div>
+  <div style="width:130px"><button id="rec" disabled>待機中</button></div></div>
+  <div class="step" style="grid-template-columns:repeat(3,1fr);margin-top:12px">
+    <button id="export">CSV保存</button><button id="copy">コピー</button><button id="clear">クリア</button>
+  </div>
+  <div class="label" style="margin-top:8px">回転開始で自動記録、停止して回転が0になると自動終了（0.2秒ごと）。次に開始すると前の記録は消えるので、先に書き出してください。</div>
+</div>
+
 <div class="card row">
   <div><div>回転数フィードバック</div><div class="label">センサー取付後にON</div></div>
   <button class="toggle" id="fb" disabled aria-label="フィードバック"></button>
@@ -91,18 +100,55 @@ function setConnected(on) {
   $("connText").textContent = on ? "接続中" : "未接続";
   $("connect").textContent = on ? "切断" : "接続";
   ["start","stop","fb"].forEach(id => $(id).disabled = !on);
+  $("rec").disabled = true;
   if (!on) { cmdChar = null; $("meas").textContent = "—"; $("state").textContent = "—"; $("pulse").textContent = "—"; }
 }
 
+let logRows = [], recording = false, prevRun = 0, zeroCnt = 0;
 function onStatus(ev) {
-  const s = new TextDecoder().decode(ev.target.value).split(",").map(Number);
-  if (s.length < 5 || s.some(isNaN)) return;
-  const [run, target, meas, pulse, fb] = s;
+  const line = new TextDecoder().decode(ev.target.value).trim();
+  const s = line.split(",").map(Number);
+  if (s.length < 8 || s.some(isNaN)) return;
+  const [t, run, target, meas, pulse, phase, coast, fb] = s;
   $("meas").textContent = meas;
-  $("pulse").textContent = pulse;
-  $("state").textContent = run ? "回転中" : (pulse > 1500 ? "減速中" : "停止");
+  $("pulse").textContent = pulse.toFixed(1);
+  $("state").textContent = !run ? (pulse > 1500 ? "減速中" : "停止") : (phase === 0 ? "加速中" : (coast ? "惰性" : "保持中"));
   fbOn = !!fb; $("fb").classList.toggle("on", fbOn);
+  // 自動記録：回転開始で新しく記録を始め、停止して回転が0になったら終了
+  if (run && !prevRun && !recording) { logRows = []; setRec(true); }
+  prevRun = run;
+  if (recording && !run && meas === 0) {
+    if (++zeroCnt >= 10) { setRec(false); msg("記録完了：「CSV保存」か「コピー」で書き出せます"); }
+  } else zeroCnt = 0;
+  if (recording) {
+    if (!logRows.length) logT0 = t;
+    logRows.push([((t - logT0) / 1000).toFixed(2), run, target, meas, pulse.toFixed(1), phase, coast, fb].join(","));
+    $("logCount").textContent = logRows.length + "行（" + ((t - logT0) / 1000).toFixed(0) + "秒）";
+  }
 }
+let logT0 = 0;
+function setRec(on) {
+  recording = on;
+  $("rec").textContent = on ? "記録中" : "待機中";
+  $("rec").style.background = on ? "var(--red)" : "#8e8e93";
+}
+$("clear").onclick = () => { logRows = []; $("logCount").textContent = "0行"; };
+function csvText() { return "time_s,run,target_rpm,rpm,pulse_us,phase,coast,fb\n" + logRows.join("\n") + "\n"; }
+$("export").onclick = async () => {
+  if (!logRows.length) { msg("記録がありません"); return; }
+  const name = "gyro_log_" + new Date().toISOString().slice(0,19).replace(/[-:T]/g,"") + ".csv";
+  const file = new File([csvText()], name, { type: "text/csv" });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; }
+  } catch (e) { if (e.name === "AbortError") return; }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+};
+$("copy").onclick = async () => {
+  if (!logRows.length) { msg("記録がありません"); return; }
+  try { await navigator.clipboard.writeText(csvText()); msg("CSVをコピーしました（" + logRows.length + "行）"); }
+  catch (e) { msg("コピーできませんでした: " + e.message); }
+};
 
 $("connect").onclick = async () => {
   if (device && device.gatt.connected) { send("STOP"); device.gatt.disconnect(); return; }
