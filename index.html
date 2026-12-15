@@ -50,8 +50,11 @@
 </div>
 
 <div class="card">
-  <div class="row"><div class="label">目標回転数</div><div class="mid"><span id="tgtView">2000</span> rpm</div></div>
-  <input type="range" id="tgt" min="1000" max="3000" step="50" value="2000">
+  <div class="row"><div class="label">目標回転数</div><div class="mid"><span id="tgtView">1500</span> rpm</div></div>
+  <div class="step" style="grid-template-columns:repeat(3,1fr);margin-top:12px">
+    <button data-p="1500">1500</button><button data-p="2000">2000</button><button data-p="3000">3000</button>
+  </div>
+  <input type="range" id="tgt" min="1500" max="3000" step="50" value="1500">
   <div class="step">
     <button data-d="-100">−100</button><button data-d="-50">−50</button>
     <button data-d="50">+50</button><button data-d="100">+100</button>
@@ -120,13 +123,14 @@ $("connect").onclick = async () => {
 };
 
 function setTarget(v) {
-  v = Math.min(3000, Math.max(1000, Math.round(v / 50) * 50));
+  v = Math.min(3000, Math.max(1500, Math.round(v / 50) * 50));
   $("tgt").value = v; $("tgtView").textContent = v;
   clearTimeout(sendTimer);
   sendTimer = setTimeout(() => send("RPM:" + v), 150);  // 連続送信を間引く
 }
 $("tgt").oninput = e => setTarget(+e.target.value);
-document.querySelectorAll(".step button").forEach(b => b.onclick = () => setTarget(+$("tgt").value + +b.dataset.d));
+document.querySelectorAll(".step button[data-d]").forEach(b => b.onclick = () => setTarget(+$("tgt").value + +b.dataset.d));
+document.querySelectorAll(".step button[data-p]").forEach(b => b.onclick = () => setTarget(+b.dataset.p));
 
 $("start").onclick = () => { send("RPM:" + $("tgt").value).then(() => send("START")); };
 $("stop").onclick  = () => send("STOP");
